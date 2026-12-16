@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "BASIC",
-    "slug": "SiAbsen",
+    "slug": "basic-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -23,8 +23,11 @@
     },
     "extra": {
       "eas": {
-        "projectId": "b56c5f55-b1ee-45df-9edc-268e580cae37"
+        "projectId": "28b33a6b-aef9-4376-bd1f-69c9cc57e210"
       }
-    }
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
   }
 }

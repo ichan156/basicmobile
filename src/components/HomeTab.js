@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function HomeTab({
@@ -7,7 +7,6 @@ export default function HomeTab({
   hadirCount,
   totalCount,
   records,
-  onOpenAttendModal,
 }) {
   const isSafe = attendanceRate >= 75;
 
@@ -38,14 +37,6 @@ export default function HomeTab({
               {hadirCount} Hadir dari {totalCount} Sesi
             </Text>
           </View>
-
-          <TouchableOpacity
-            className="flex-row items-center gap-1.5 bg-white px-3.5 py-[9px] rounded-[10px]"
-            onPress={onOpenAttendModal}
-          >
-            <Ionicons name="add-circle" size={18} color="#4F46E5" />
-            <Text className="text-indigo-600 font-bold text-[13px]">Catat Presensi</Text>
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -73,9 +64,7 @@ export default function HomeTab({
               </View>
               <View>
                 <Text className="text-sm font-bold text-slate-900">{item.course}</Text>
-                <Text className="text-xs text-slate-500 mt-0.5">
-                  {item.date} • {item.note}
-                </Text>
+                <Text className="text-xs text-slate-500 mt-0.5">{item.date}</Text>
               </View>
             </View>
 

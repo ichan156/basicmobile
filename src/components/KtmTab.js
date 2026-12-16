@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-export default function KtmTab({ profile, onOpenProfile, onLogout }) {
+export default function KtmTab({ profile, onOpenProfile, canEditProfile = false }) {
   return (
     <>
       <Text className="text-base font-bold text-slate-900 mb-2.5 mt-1">
@@ -23,6 +23,7 @@ export default function KtmTab({ profile, onOpenProfile, onLogout }) {
         </View>
 
         <View className="flex-row items-center gap-2.5 mt-3.5">
+          {canEditProfile && (
           <TouchableOpacity
             className="flex-row items-center gap-1.5 bg-indigo-600 px-3.5 py-[9px] rounded-[10px]"
             onPress={onOpenProfile}
@@ -30,16 +31,10 @@ export default function KtmTab({ profile, onOpenProfile, onLogout }) {
             <Ionicons name="create-outline" size={16} color="#FFFFFF" />
             <Text className="text-white font-bold text-[13px]">Ubah Profil</Text>
           </TouchableOpacity>
+        )}
 
-          <TouchableOpacity
-            className="flex-row items-center gap-1.5 bg-red-400/15 px-3.5 py-[9px] rounded-[10px]"
-            onPress={onLogout}
-          >
-            <Ionicons name="log-out-outline" size={16} color="#FCA5A5" />
-            <Text className="text-red-300 font-bold text-[13px]">Logout</Text>
-          </TouchableOpacity>
+          </View>
         </View>
-      </View>
     </>
   );
 }

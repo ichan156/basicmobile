@@ -1,105 +1,230 @@
 import './global.css';
-import React, { useState } from 'react';
-import { SafeAreaView, ScrollView, TouchableOpacity, Alert } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  DEMO_ACCOUNT,
-  INITIAL_PROFILE,
-  INITIAL_RECORDS,
-  COURSES,
-} from './src/constants/attendanceData';
+  SafeAreaView,
+  ScrollView,
+  Alert,
+  ActivityIndicator,
+  Text,
+} from 'react-native';
 import LoginScreen from './src/components/LoginScreen';
 import TopHeader from './src/components/TopHeader';
 import HomeTab from './src/components/HomeTab';
 import RecapTab from './src/components/RecapTab';
+import AdminRecapTab from './src/components/AdminRecapTab';
 import KtmTab from './src/components/KtmTab';
 import BottomNav from './src/components/BottomNav';
-import AttendanceModal from './src/components/AttendanceModal';
 import ProfileModal from './src/components/ProfileModal';
+import DataTab from './src/components/DataTab';
+import { getMe, login, ApiError } from './src/services/api';
+import { tokenStorage } from './src/services/tokenStorage';
+import { sessionStorage } from './src/services/sessionStorage';
+import { normalizeProfile, isAdminRole } from './src/utils/profile';
+import useStudentAttendance from './src/hooks/useStudentAttendance';
+
+const EMPTY_PROFILE = {
+  name: '',
+  nim: '',
+  major: '',
+  semester: '',
+  role: '',
+  username: '',
+  id: '',
+};
 
 export default function App() {
+  const [booting, setBooting] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [token, setToken] = useState(null);
   const [loginNim, setLoginNim] = useState('');
   const [loginPass, setLoginPass] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState('home');
-  const [profile, setProfile] = useState(INITIAL_PROFILE);
-  const [records, setRecords] = useState(INITIAL_RECORDS);
-
-  const [attendModalVisible, setAttendModalVisible] = useState(false);
-  const [selectedCourse, setSelectedCourse] = useState(COURSES[0]);
-  const [selectedStatus, setSelectedStatus] = useState('Hadir');
-  const [noteInput, setNoteInput] = useState('');
+  const [profile, setProfile] = useState(EMPTY_PROFILE);
 
   const [profileModalVisible, setProfileModalVisible] = useState(false);
-  const [editName, setEditName] = useState(INITIAL_PROFILE.name);
-  const [editNim, setEditNim] = useState(INITIAL_PROFILE.nim);
-  const [editMajor, setEditMajor] = useState(INITIAL_PROFILE.major);
-  const [editSemester, setEditSemester] = useState(INITIAL_PROFILE.semester);
+  const [editName, setEditName] = useState('');
+  const [editNim, setEditNim] = useState('');
+  const [editMajor, setEditMajor] = useState('');
+  const [editSemester, setEditSemester] = useState('');
+
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      try {
+        const storedToken = await tokenStorage.get();
+        const session = await sessionStorage.get();
+
+        if (!storedToken) {
+          if (active && session) await sessionStorage.clear();
+          return;
+        }
+
+        if (!active) return;
+
+        try {
+          const user = await getMe(storedToken);
+          if (!active) return;
+
+          const fallback = session || {};
+          setToken(storedToken);
+          const bootProfile = normalizeProfile(user, {
+            ...EMPTY_PROFILE,
+            name: fallback.name,
+            nim: fallback.nim,
+            major: fallback.major,
+            semester: fallback.semester,
+            role: fallback.role,
+            username: fallback.username,
+            id: fallback.id,
+          });
+          setProfile(bootProfile);
+          setActiveTab(isAdminRole(bootProfile.role) ? 'rekap' : 'home');
+          setIsLoggedIn(true);
+        } catch (error) {
+          if (active && error instanceof ApiError && error.status === 401) {
+            await tokenStorage.clear();
+            await sessionStorage.clear();
+          }
+        }
+      } catch {
+        // Token storage unavailable; start at the login screen.
+      } finally {
+        if (active) setBooting(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    tokenStorage.clear();
+    sessionStorage.clear();
+    setToken(null);
+    setProfile(EMPTY_PROFILE);
+    setIsLoggedIn(false);
+    setActiveTab('home');
+  }, []);
+
+  const { records, resetAttendance } = useStudentAttendance(
+    token,
+    profile.role,
+    handleUnauthorized
+  );
 
   const totalCount = records.length;
   const hadirCount = records.filter((item) => item.status === 'Hadir').length;
   const attendanceRate = totalCount > 0 ? Math.round((hadirCount / totalCount) * 100) : 100;
+  const isAdmin = isAdminRole(profile.role);
+  const activeTabValue =
+    isAdmin && (activeTab === 'home' || activeTab === 'ktm')
+      ? 'rekap'
+      : activeTab;
 
-  const handleFillDemo = () => {
-    setLoginNim(DEMO_ACCOUNT.nim);
-    setLoginPass(DEMO_ACCOUNT.password);
-    setLoginError('');
-  };
+  const handleLogin = async () => {
+    const username = loginNim.trim();
+    const password = loginPass;
 
-  const handleLogin = () => {
-    const cleanNim = loginNim.trim();
-    const cleanPass = loginPass.trim();
-
-    if (!cleanNim || !cleanPass) {
-      setLoginError('NIM dan kata sandi wajib diisi.');
+    if (!username || !password) {
+      setLoginError('NIM/username dan kata sandi wajib diisi.');
       return;
     }
 
-    if (cleanNim === DEMO_ACCOUNT.nim && cleanPass === DEMO_ACCOUNT.password) {
-      setLoginError('');
+    setLoginLoading(true);
+    setLoginError('');
+
+    try {
+      const result = await login(username, password);
+      resetAttendance();
+      await tokenStorage.set(result.token);
+      setToken(result.token);
+
+      let me = result.user;
+      try {
+        me = (await getMe(result.token)) || me;
+      } catch {
+        // Keep the user data returned by login if /me is unavailable.
+      }
+
+      const profile = normalizeProfile(me, {
+        ...EMPTY_PROFILE,
+        name: username,
+        nim: username,
+        role: result.user?.role,
+        username: result.user?.username,
+      });
+      setProfile(profile);
+      setProfileModalVisible(false);
+      try {
+        await sessionStorage.set(profile);
+      } catch {
+        // Session cache is optional; login remains valid with the token.
+      }
       setIsLoggedIn(true);
-      setActiveTab('home');
-    } else {
-      setLoginError('Gunakan akun demo: NIM 2301001 dan sandi 123.');
+      setLoginPass('');
+      setActiveTab(isAdminRole(profile.role) ? 'rekap' : 'home');
+    } catch (error) {
+      setLoginError(
+        error instanceof ApiError ? error.message : 'Login gagal. Coba lagi.'
+      );
+    } finally {
+      setLoginLoading(false);
     }
   };
 
-  const handleLogout = () => {
+  const handleGuestLogin = async () => {
+    try {
+      await tokenStorage.clear();
+      await sessionStorage.clear();
+    } catch {
+      // Guest access should still work if storage is unavailable.
+    }
+
+    resetAttendance();
+    setToken(null);
+    setIsLoggedIn(true);
+    setProfile({
+      name: 'Tamu',
+      nim: '',
+      major: '',
+      semester: '',
+      role: 'tamu',
+      username: '',
+      id: '',
+    });
+    setLoginNim('');
+    setLoginPass('');
+    setLoginError('');
+    setActiveTab('home');
+    setProfileModalVisible(false);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await tokenStorage.clear();
+      await sessionStorage.clear();
+      resetAttendance();
+      setProfileModalVisible(false);
+    } catch {
+      // Ignore storage cleanup errors.
+    }
+
+    setToken(null);
     setIsLoggedIn(false);
     setLoginNim('');
     setLoginPass('');
     setLoginError('');
     setActiveTab('home');
-  };
-
-  const handleResetDemo = () => {
-    setProfile(INITIAL_PROFILE);
-    setRecords(INITIAL_RECORDS);
-    Alert.alert('Data Direset', 'Data presensi dan profil demo dikembalikan ke awal.');
-  };
-
-  const handleAddAttendance = () => {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-
-    const newItem = {
-      id: String(Date.now()),
-      course: selectedCourse,
-      date: `Hari ini • ${hh}:${mm} WIB`,
-      status: selectedStatus,
-      note:
-        noteInput.trim() || (selectedStatus === 'Hadir' ? 'Check-in pameran' : 'Keterangan izin'),
-    };
-
-    setRecords((prev) => [newItem, ...prev]);
-    setNoteInput('');
-    setAttendModalVisible(false);
+    setProfile(EMPTY_PROFILE);
   };
 
   const openEditProfile = () => {
+    if (!isAdmin) return;
     setEditName(profile.name);
     setEditNim(profile.nim);
     setEditMajor(profile.major);
@@ -108,14 +233,24 @@ export default function App() {
   };
 
   const handleSaveProfile = () => {
+    if (!isAdmin) return;
     setProfile({
-      name: editName.trim() || INITIAL_PROFILE.name,
-      nim: editNim.trim() || INITIAL_PROFILE.nim,
-      major: editMajor.trim() || INITIAL_PROFILE.major,
-      semester: editSemester.trim() || INITIAL_PROFILE.semester,
+      name: editName.trim() || profile.name || 'Mahasiswa',
+      nim: editNim.trim() || profile.nim,
+      major: editMajor.trim() || profile.major,
+      semester: editSemester.trim() || profile.semester,
     });
     setProfileModalVisible(false);
   };
+
+  if (booting) {
+    return (
+      <SafeAreaView className="flex-1 bg-slate-50 items-center justify-center">
+        <ActivityIndicator size="large" color="#4F46E5" />
+        <Text className="text-sm text-slate-500 mt-3">Memeriksa sesi...</Text>
+      </SafeAreaView>
+    );
+  }
 
   if (!isLoggedIn) {
     return (
@@ -125,8 +260,9 @@ export default function App() {
         loginError={loginError}
         onChangeNim={setLoginNim}
         onChangePass={setLoginPass}
-        onFillDemo={handleFillDemo}
         onLogin={handleLogin}
+        onGuestLogin={handleGuestLogin}
+        loading={loginLoading}
       />
     );
   }
@@ -136,64 +272,55 @@ export default function App() {
       <TopHeader
         profile={profile}
         onOpenProfile={openEditProfile}
-        onResetDemo={handleResetDemo}
         onLogout={handleLogout}
+        canEditProfile={isAdmin}
       />
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 96 }}>
-        {activeTab === 'home' && (
+        {activeTabValue === 'home' && (
           <HomeTab
             attendanceRate={attendanceRate}
             hadirCount={hadirCount}
             totalCount={totalCount}
             records={records}
-            onOpenAttendModal={() => setAttendModalVisible(true)}
           />
         )}
 
-        {activeTab === 'rekap' && <RecapTab records={records} />}
+        {activeTabValue === 'rekap' &&
+          (isAdmin ? (
+            <AdminRecapTab token={token} />
+          ) : (
+            <RecapTab records={records} showFilters={false} />
+          ))}
 
-        {activeTab === 'ktm' && (
-          <KtmTab profile={profile} onOpenProfile={openEditProfile} onLogout={handleLogout} />
+        {activeTabValue === 'data' && (isAdmin ? <DataTab token={token} /> : <Text className="text-slate-500">Akses admin diperlukan.</Text>)}
+
+        {activeTabValue === 'ktm' && (
+          <KtmTab
+            profile={profile}
+            onOpenProfile={openEditProfile}
+            canEditProfile={isAdmin}
+          />
         )}
       </ScrollView>
 
-      <TouchableOpacity
-        className="absolute right-[18px] bottom-[76px] w-[54px] h-[54px] rounded-full bg-indigo-600 items-center justify-center"
-        style={{ elevation: 4 }}
-        onPress={() => setAttendModalVisible(true)}
-        accessibilityLabel="Tambah Presensi"
-      >
-        <Ionicons name="add" size={28} color="#FFFFFF" />
-      </TouchableOpacity>
+      <BottomNav activeTab={activeTabValue} onSelectTab={setActiveTab} isAdmin={isAdmin} />
 
-      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
-
-      <AttendanceModal
-        visible={attendModalVisible}
-        selectedCourse={selectedCourse}
-        selectedStatus={selectedStatus}
-        noteInput={noteInput}
-        onSelectCourse={setSelectedCourse}
-        onSelectStatus={setSelectedStatus}
-        onChangeNote={setNoteInput}
-        onSave={handleAddAttendance}
-        onClose={() => setAttendModalVisible(false)}
-      />
-
-      <ProfileModal
-        visible={profileModalVisible}
-        editName={editName}
-        editNim={editNim}
-        editMajor={editMajor}
-        editSemester={editSemester}
-        onChangeName={setEditName}
-        onChangeNim={setEditNim}
-        onChangeMajor={setEditMajor}
-        onChangeSemester={setEditSemester}
-        onSave={handleSaveProfile}
-        onClose={() => setProfileModalVisible(false)}
-      />
+      {isAdmin && profileModalVisible && (
+        <ProfileModal
+          visible={profileModalVisible}
+          editName={editName}
+          editNim={editNim}
+          editMajor={editMajor}
+          editSemester={editSemester}
+          onChangeName={setEditName}
+          onChangeNim={setEditNim}
+          onChangeMajor={setEditMajor}
+          onChangeSemester={setEditSemester}
+          onSave={handleSaveProfile}
+          onClose={() => setProfileModalVisible(false)}
+        />
+      )}
     </SafeAreaView>
   );
 }
